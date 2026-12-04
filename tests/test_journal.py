@@ -17,7 +17,7 @@ class JournalPublishingTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix='wonder-journal-test-')
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        for folder in ('scripts', 'admin', 'assets'):
+        for folder in ('scripts', 'admin', 'assets', 'play'):
             shutil.copytree(SOURCE / folder, self.root / folder)
         shutil.copy2(SOURCE / 'index.html', self.root / 'index.html')
         self.posts = self.root / 'content/posts'
@@ -168,9 +168,14 @@ class JournalPublishingTests(unittest.TestCase):
         self.assertIn('https://kite-wonder-website.netlify.app/books/my-first-coding/', book)
         self.assertIn('application/ld+json', book)
         self.assertNotIn('Sitemap:', self.read('robots.txt'))
+        self.assertIn('X-Robots-Tag: noindex, nofollow', self.read('_headers'))
+        play = self.read('play/index.html')
+        self.assertIn('rel="canonical" href="https://kite-wonder-website.netlify.app/play/"', play)
+        self.assertIn('content="noindex, nofollow"', play)
         self.assertNotIn('/admin/', self.read('sitemap.xml'))
         self.build(CONTEXT='production', HEAD='main')
         self.assertNotIn('noindex', self.read(f'journal/{slug}/index.html'))
+        self.assertFalse((self.output / '_headers').exists())
         self.assertIn('Sitemap: https://kite-wonder-website.netlify.app/sitemap.xml', self.read('robots.txt'))
 
     def test_preview_without_safe_branch_fails(self):

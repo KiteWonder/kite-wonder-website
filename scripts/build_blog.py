@@ -179,5 +179,7 @@ robots = 'User-agent: *\nDisallow: /admin/\n'
 if not is_preview:
     robots += 'Sitemap: ' + SITE_URL + '/sitemap.xml\n'
 (DIST/'robots.txt').write_text(robots, encoding='utf-8')
+if is_preview:
+    (DIST/'_headers').write_text('/*\n  X-Robots-Tag: noindex, nofollow\n', encoding='utf-8')
 
 print(f'Built homepage and journal with {len(published)} visible article(s) into: {DIST}')
