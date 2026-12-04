@@ -8,6 +8,8 @@ import os, re, shutil, yaml, mistune
 
 ROOT=Path(__file__).resolve().parents[1]
 DIST=ROOT/'public'
+# Keep indexable URLs on the verified production host until a custom domain is live.
+SITE_URL=os.environ.get('SITE_URL', 'https://kite-wonder-website.netlify.app').rstrip('/')
 POSTS=ROOT/'content'/'posts'
 
 # Rebuild public output each time so removed/unpublished articles disappear.
@@ -61,6 +63,22 @@ def safe_url(path):
 def doc(title,description,body):
     return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f8f5ed"><meta name="description" content="{escape(description,quote=True)}"><title>{escape(title)} | Kite &amp; Wonder</title><style>{CSS}</style></head><body><header><nav class="wrap head" aria-label="Main navigation"><a class="logo" href="/" aria-label="Kite and Wonder home"><img src="/assets/kw-logo.webp" alt="Kite & Wonder"></a><div class="headnav"><a href="/">Our books</a><a href="/journal/">Journal</a><a href="/play/">Play</a></div></nav></header>{body}<footer><div class="wrap"><span>© Kite &amp; Wonder · Play. Explore. Grow.</span><span><a href="/">Books</a> &nbsp; · &nbsp; <a href="/journal/">Journal</a></span></div></footer></body></html>'''
 
+books = [
+    ('move', 'Playful Minutes: MOVE', '100 Easy Movement Activities for Kids Ages 3–6. Active play with everyday materials, including balancing, crawling, pushing and pulling.', 'B0HP5WT63N', 'Cover of Playful Minutes: MOVE'),
+    ('picture-sudoku', 'Picture Sudoku', 'Picture-based logic challenges for kids ages 5–6. Find patterns, solve puzzles and enjoy screen-free play.', 'B0HRS4BGFX', 'Picture Sudoku activity book sample artwork'),
+    ('my-first-coding', 'My First Coding', '100 screen-free coding puzzles with arrows, routes and robot missions. Practice planning and sequencing through play.', 'B0HRVWQ2Q4', 'My First Coding activity book cover'),
+]
+
+BOOKS_BY_SLUG = {book[0]: book for book in books}
+ARTICLE_BOOKS = {
+    'before-children-learn-to-code-they-learn-to-notice-patterns': 'my-first-coding',
+}
+CATEGORY_BOOKS = {'Learning Through Play': 'picture-sudoku'}
+
+def recommended_book(post):
+    slug = ARTICLE_BOOKS.get(post['slug'], CATEGORY_BOOKS.get(post['category'], 'move'))
+    return BOOKS_BY_SLUG[slug]
+
 published=[]
 for file in POSTS.glob('*.md'):
     raw=file.read_text(encoding='utf-8')
@@ -84,10 +102,9 @@ for post in published:
     img=f'<img src="{escape(post["cover"],quote=True)}" alt="" loading="lazy">' if post['cover'] else '<span aria-hidden="true" style="font-size:4rem;color:#77937c">✳</span>'
     items.append(f'''<article class="postcard"><div class="cover">{img}</div><div class="content"><span class="eyebrow">{escape(post['category'])} · {escape(post['display_date'])}</span><h2>{escape(post['title'])}</h2><p>{escape(post['summary'])}</p><a class="more" href="/journal/{quote(post['slug'])}/">Read article ↗</a></div></article>''')
     pic=f'<figure class="article-cover"><img src="{escape(post["cover"],quote=True)}" alt="" loading="eager"></figure>' if post['cover'] else ''
-    recommended='https://www.amazon.com/dp/B0HP5WT63N'
-    book='Playful Minutes: MOVE'
-    if post['category']=='Learning Through Play': book='Picture Sudoku';recommended='https://www.amazon.com/dp/B0HRS4BGFX'
-    body=f'''<main class="article-main"><a class="back" href="/journal/">← Back to The Wonder Journal</a><p class="meta">{escape(post['category'])} · {escape(post['display_date'])}</p><h1 class="article-title">{escape(post['title'])}</h1><p class="article-lead">{escape(post['summary'])}</p>{pic}<article class="article-body">{post['body']}</article><aside class="bookreco"><h2>Keep the play going.</h2><p>Explore {escape(book)}, an activity book from Kite &amp; Wonder.</p><a href="{recommended}" target="_blank" rel="noopener noreferrer">View the book on Amazon ↗</a></aside></main>'''
+    book_slug, book, _, asin, _ = recommended_book(post)
+    recommended='https://www.amazon.com/dp/' + asin
+    body=f'''<main class="article-main"><a class="back" href="/journal/">← Back to The Wonder Journal</a><p class="meta">{escape(post['category'])} · {escape(post['display_date'])}</p><h1 class="article-title">{escape(post['title'])}</h1><p class="article-lead">{escape(post['summary'])}</p>{pic}<article class="article-body">{post['body']}</article><aside class="bookreco"><h2>Keep the play going.</h2><p>Explore {escape(book)}, an activity book from Kite &amp; Wonder.</p><a href="{recommended}" target="_blank" rel="noopener noreferrer">View the book on Amazon ↗</a><p><a href="/books/{book_slug}/">Book details</a> · <a href="/play/">Try our free puzzles</a></p></aside></main>'''
     dest=DIST/'journal'/post['slug']
     dest.mkdir(parents=True,exist_ok=True)
     (dest/'index.html').write_text(doc(post['title'],post['summary'],body),encoding='utf-8')
@@ -96,4 +113,71 @@ if not items:
     items=['''<section class="placeholder"><span class="eyebrow">Articles coming soon</span><h2>Something wonderful is taking shape.</h2><p>The Wonder Journal will soon bring you simple ideas for movement, speech and connection, and learning through play. In the meantime, meet our books.</p><a class="btn" href="/">Explore our books ↗</a></section>''']
 intro=f'''<main><section class="hero"><div class="wrap"><span class="eyebrow">Kite &amp; Wonder</span><h1>The Wonder Journal.</h1><p class="lead">Little ideas for big discoveries. Thoughtful, practical inspiration for movement, speech, connection and learning through everyday play.</p></div></section><section class="wrap archive" aria-label="Journal articles">{''.join(items)}</section></main>'''
 (DIST/'journal'/'index.html').write_text(doc('The Wonder Journal','Ideas for movement, speech and learning through play from Kite & Wonder.',intro),encoding='utf-8')
+
+
+# Extract embedded assets at build time, preserving existing markup and gallery behavior.
+import base64, hashlib, json
+home = DIST/'index.html'
+html = home.read_text(encoding='utf-8')
+def externalize(match):
+    ext = {'jpeg':'jpg','png':'png','webp':'webp','gif':'gif'}[match.group(1)]
+    data = base64.b64decode(match.group(2), validate=True)
+    name = 'embedded-' + hashlib.sha256(data).hexdigest()[:20] + '.' + ext
+    target = DIST/'assets'/name
+    target.parent.mkdir(exist_ok=True)
+    target.write_bytes(data)
+    return '/assets/' + name
+html = re.sub(r'data:image/(jpeg|png|webp|gif);base64,([A-Za-z0-9+/=]+)', externalize, html)
+
+for slug, title, description, asin, alt in books:
+    path = '/books/' + slug + '/'
+    amazon = 'https://www.amazon.com/dp/' + asin
+    cover = next((m.group(1) for m in re.finditer(r'<img[^>]*src="([^"]+)"[^>]*alt="([^"]+)"', html) if m.group(2) == alt), '')
+    picture = '<figure class="article-cover"><img src="' + escape(cover, quote=True) + '" alt="' + escape(alt, quote=True) + '"></figure>' if cover else ''
+    related_links = ''.join(
+        '<li><a href="/journal/' + quote(post['slug']) + '/">' + escape(post['title']) + '</a></li>'
+        for post in published if recommended_book(post)[0] == slug
+    )
+    related_articles = '<ul>' + related_links + '</ul>' if related_links else ''
+    body = '<main class="article-main"><a class="back" href="/#books">← All books</a><h1 class="article-title">' + escape(title) + '</h1><p class="article-lead">' + escape(description) + '</p>' + picture + '<a class="btn" href="' + amazon + '" rel="noopener noreferrer" target="_blank">View on Amazon ↗</a><aside class="bookreco"><h2>Explore more</h2><p><a href="/journal/">The Wonder Journal</a> · <a href="/play/">Play &amp; Puzzles</a></p>' + related_articles + '</aside></main>'
+    schema = {'@context':'https://schema.org','@type':'Book','name':title,'description':description,'url':SITE_URL+path,'sameAs':amazon,'inLanguage':'en'}
+    if cover and slug != 'picture-sudoku': schema['image'] = SITE_URL+cover
+    page = doc(title, description, body).replace('</head>', '<script type="application/ld+json">' + json.dumps(schema).replace('<','\\u003c') + '</script></head>', 1)
+    dest = DIST/'books'/slug
+    dest.mkdir(parents=True, exist_ok=True)
+    (dest/'index.html').write_text(page, encoding='utf-8')
+    # Preserve the Amazon CTA and add a separate detail link.
+    html = re.sub(r'(<a\b[^>]*href="' + re.escape(amazon) + r'"[^>]*>.*?</a>)', lambda m: m.group(1) + '<a class="linkline" href="' + path + '">Book details</a>', html, count=1, flags=re.S)
+home.write_text(html, encoding='utf-8')
+# Generate discovery metadata from the actual public output.
+from xml.etree import ElementTree as ET
+is_preview = os.environ.get('CONTEXT') in ('deploy-preview', 'branch-deploy')
+urls = []
+for page in sorted(DIST.rglob('index.html')):
+    relative = page.parent.relative_to(DIST)
+    if relative.parts and relative.parts[0] == 'admin':
+        continue
+    path = '/' + '/'.join(quote(part, safe='') for part in relative.parts)
+    if path != '/':
+        path += '/'
+    canonical = SITE_URL + path
+    html = page.read_text(encoding='utf-8')
+    if not re.search(r'<link\b[^>]*\brel=["\']canonical["\']', html, re.I):
+        html = re.sub(r'</head>', lambda m: '<link rel="canonical" href="' + escape(canonical, quote=True) + '">' + m.group(0), html, count=1, flags=re.I)
+    if is_preview:
+        html = re.sub(r'</head>', '<meta name="robots" content="noindex, nofollow"></head>', html, count=1, flags=re.I)
+    page.write_text(html, encoding='utf-8')
+    urls.append(canonical)
+namespace = 'http://www.sitemaps.org/schemas/sitemap/0.9'
+ET.register_namespace('', namespace)
+urlset = ET.Element('{' + namespace + '}urlset')
+for canonical in urls:
+    node = ET.SubElement(urlset, '{' + namespace + '}url')
+    ET.SubElement(node, '{' + namespace + '}loc').text = canonical
+ET.ElementTree(urlset).write(DIST/'sitemap.xml', encoding='utf-8', xml_declaration=True)
+robots = 'User-agent: *\nDisallow: /admin/\n'
+if not is_preview:
+    robots += 'Sitemap: ' + SITE_URL + '/sitemap.xml\n'
+(DIST/'robots.txt').write_text(robots, encoding='utf-8')
+
 print(f'Built homepage and journal with {len(published)} visible article(s) into: {DIST}')
