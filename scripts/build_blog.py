@@ -97,6 +97,47 @@ if not items:
 intro=f'''<main><section class="hero"><div class="wrap"><span class="eyebrow">Kite &amp; Wonder</span><h1>The Wonder Journal.</h1><p class="lead">Little ideas for big discoveries. Thoughtful, practical inspiration for movement, speech, connection and learning through everyday play.</p></div></section><section class="wrap archive" aria-label="Journal articles">{''.join(items)}</section></main>'''
 (DIST/'journal'/'index.html').write_text(doc('The Wonder Journal','Ideas for movement, speech and learning through play from Kite & Wonder.',intro),encoding='utf-8')
 
+
+# Extract embedded assets at build time, preserving existing markup and gallery behavior.
+import base64, hashlib, json
+home = DIST/'index.html'
+html = home.read_text(encoding='utf-8')
+def externalize(match):
+    ext = {'jpeg':'jpg','png':'png','webp':'webp','gif':'gif'}[match.group(1)]
+    data = base64.b64decode(match.group(2), validate=True)
+    name = 'embedded-' + hashlib.sha256(data).hexdigest()[:20] + '.' + ext
+    target = DIST/'assets'/name
+    target.parent.mkdir(exist_ok=True)
+    target.write_bytes(data)
+    return '/assets/' + name
+html = re.sub(r'data:image/(jpeg|png|webp|gif);base64,([A-Za-z0-9+/=]+)', externalize, html)
+books = [
+    ('move', 'Playful Minutes: MOVE', '100 Easy Movement Activities for Kids Ages 3–6. Active play with everyday materials, including balancing, crawling, pushing and pulling.', 'B0HP5WT63N', 'Cover of Playful Minutes: MOVE'),
+    ('picture-sudoku', 'Picture Sudoku', 'Picture-based logic challenges for kids ages 5–6. Find patterns, solve puzzles and enjoy screen-free play.', 'B0HRS4BGFX', 'Picture Sudoku activity book sample artwork'),
+    ('my-first-coding', 'My First Coding', '100 screen-free coding puzzles with arrows, routes and robot missions. Practice planning and sequencing through play.', 'B0HRVWQ2Q4', 'My First Coding activity book cover'),
+]
+for slug, title, description, asin, alt in books:
+    path = '/books/' + slug + '/'
+    amazon = 'https://www.amazon.com/dp/' + asin
+    cover = next((m.group(1) for m in re.finditer(r'<img[^>]*src="([^"]+)"[^>]*alt="([^"]+)"', html) if m.group(2) == alt), '')
+    picture = '<figure class="article-cover"><img src="' + escape(cover, quote=True) + '" alt="' + escape(alt, quote=True) + '"></figure>' if cover else ''
+    body = '<main class="article-main"><a class="back" href="/#books">← All books</a><h1 class="article-title">' + escape(title) + '</h1><p class="article-lead">' + escape(description) + '</p>' + picture + '<a class="btn" href="' + amazon + '" rel="noopener noreferrer" target="_blank">View on Amazon ↗</a><aside class="bookreco"><h2>Explore more</h2><p><a href="/journal/">The Wonder Journal</a> · <a href="/play/">Play &amp; Puzzles</a></p></aside></main>'
+    schema = {'@context':'https://schema.org','@type':'Book','name':title,'description':description,'url':'https://kitewonder.com'+path,'sameAs':amazon,'inLanguage':'en'}
+    if cover and slug != 'picture-sudoku': schema['image'] = 'https://kitewonder.com'+cover
+    page = doc(title, description, body).replace('</head>', '<script type="application/ld+json">' + json.dumps(schema).replace('<','\\u003c') + '</script></head>', 1)
+    dest = DIST/'books'/slug
+    dest.mkdir(parents=True, exist_ok=True)
+    (dest/'index.html').write_text(page, encoding='utf-8')
+    # Preserve the Amazon CTA and add a separate detail link.
+    html = re.sub(r'(<a\b[^>]*href="' + re.escape(amazon) + r'"[^>]*>.*?</a>)', lambda m: m.group(1) + '<a class="linkline" href="' + path + '">Book details</a>', html, count=1, flags=re.S)
+home.write_text(html, encoding='utf-8')
+for post in published:
+    page = DIST/'journal'/post['slug']/'index.html'
+    html = page.read_text(encoding='utf-8')
+    slug = 'picture-sudoku' if post['category'] == 'Learning Through Play' else 'move'
+    html = html.replace('</aside></main>', '<p><a href="/books/' + slug + '/">Book details</a> · <a href="/play/">Try our free puzzles</a></p></aside></main>', 1)
+    page.write_text(html, encoding='utf-8')
+
 # Generate discovery metadata from the actual public output.
 from xml.etree import ElementTree as ET
 SITE_URL = 'https://kitewonder.com'
