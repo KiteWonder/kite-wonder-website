@@ -96,4 +96,37 @@ if not items:
     items=['''<section class="placeholder"><span class="eyebrow">Articles coming soon</span><h2>Something wonderful is taking shape.</h2><p>The Wonder Journal will soon bring you simple ideas for movement, speech and connection, and learning through play. In the meantime, meet our books.</p><a class="btn" href="/">Explore our books ↗</a></section>''']
 intro=f'''<main><section class="hero"><div class="wrap"><span class="eyebrow">Kite &amp; Wonder</span><h1>The Wonder Journal.</h1><p class="lead">Little ideas for big discoveries. Thoughtful, practical inspiration for movement, speech, connection and learning through everyday play.</p></div></section><section class="wrap archive" aria-label="Journal articles">{''.join(items)}</section></main>'''
 (DIST/'journal'/'index.html').write_text(doc('The Wonder Journal','Ideas for movement, speech and learning through play from Kite & Wonder.',intro),encoding='utf-8')
+
+# Generate discovery metadata from the actual public output.
+from xml.etree import ElementTree as ET
+SITE_URL = 'https://kitewonder.com'
+is_preview = os.environ.get('CONTEXT') in ('deploy-preview', 'branch-deploy')
+urls = []
+for page in sorted(DIST.rglob('index.html')):
+    relative = page.parent.relative_to(DIST)
+    if relative.parts and relative.parts[0] == 'admin':
+        continue
+    path = '/' + '/'.join(quote(part, safe='') for part in relative.parts)
+    if path != '/':
+        path += '/'
+    canonical = SITE_URL + path
+    html = page.read_text(encoding='utf-8')
+    if not re.search(r'<link\b[^>]*\brel=["\']canonical["\']', html, re.I):
+        html = re.sub(r'</head>', lambda m: '<link rel="canonical" href="' + escape(canonical, quote=True) + '">' + m.group(0), html, count=1, flags=re.I)
+    if is_preview:
+        html = re.sub(r'</head>', '<meta name="robots" content="noindex, nofollow"></head>', html, count=1, flags=re.I)
+    page.write_text(html, encoding='utf-8')
+    urls.append(canonical)
+namespace = 'http://www.sitemaps.org/schemas/sitemap/0.9'
+ET.register_namespace('', namespace)
+urlset = ET.Element('{' + namespace + '}urlset')
+for canonical in urls:
+    node = ET.SubElement(urlset, '{' + namespace + '}url')
+    ET.SubElement(node, '{' + namespace + '}loc').text = canonical
+ET.ElementTree(urlset).write(DIST/'sitemap.xml', encoding='utf-8', xml_declaration=True)
+robots = 'User-agent: *\nDisallow: /admin/\n'
+if not is_preview:
+    robots += 'Sitemap: ' + SITE_URL + '/sitemap.xml\n'
+(DIST/'robots.txt').write_text(robots, encoding='utf-8')
+
 print(f'Built homepage and journal with {len(published)} visible article(s) into: {DIST}')
