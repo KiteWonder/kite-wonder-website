@@ -32,7 +32,7 @@ if os.environ.get('CONTEXT') in ('deploy-preview','branch-deploy'):
     config['collections'][0]['description']='WERSJA PODGLĄDOWA: zapisy trafiają tylko do gałęzi testowej. Nie zmieniają strony publicznej.'
     config_path.write_text(yaml.safe_dump(config,allow_unicode=True,sort_keys=False),encoding='utf-8')
 
-for folder in ['assets','images','play']:
+for folder in ['assets','images','play','shop']:
     p=ROOT/folder
     if p.exists(): shutil.copytree(p,DIST/folder,dirs_exist_ok=True)
 
