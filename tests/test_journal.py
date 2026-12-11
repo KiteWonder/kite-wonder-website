@@ -17,7 +17,7 @@ class JournalPublishingTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix='wonder-journal-test-')
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        for folder in ('scripts', 'admin', 'assets'):
+        for folder in ('scripts', 'admin', 'assets', 'play'):
             shutil.copytree(SOURCE / folder, self.root / folder)
         shutil.copy2(SOURCE / 'index.html', self.root / 'index.html')
         self.posts = self.root / 'content/posts'
@@ -37,7 +37,7 @@ class JournalPublishingTests(unittest.TestCase):
 
     def build(self, expect_success=True, **overrides):
         env = os.environ.copy()
-        for key in ('CONTEXT', 'HEAD', 'BRANCH', 'DEPLOY_PRIME_URL'):
+        for key in ('CONTEXT', 'HEAD', 'BRANCH', 'DEPLOY_PRIME_URL', 'SITE_URL'):
             env.pop(key, None)
         env.update(overrides)
         result = subprocess.run([sys.executable, str(self.root / 'scripts/build_blog.py')],
@@ -114,7 +114,12 @@ class JournalPublishingTests(unittest.TestCase):
             props = yaml.safe_load(raw.decode('utf-8').split('---', 2)[1])
             if props.get('published') is not True:
                 self.assertFalse((self.output / 'journal' / Path(name).stem).exists())
-        self.assertEqual((self.output / 'index.html').read_bytes(), (SOURCE / 'index.html').read_bytes())
+        homepage = self.read('index.html')
+        self.assertNotIn('data:image/', homepage)
+        self.assertTrue(list((self.output / 'assets').glob('embedded-*')))
+        for slug in ('move', 'picture-sudoku', 'my-first-coding'):
+            self.assertIn(f'href="/books/{slug}/"', homepage)
+            self.assertTrue((self.output / 'books' / slug / 'index.html').exists())
         self.assertFalse((self.output / 'tests').exists())
         self.assertFalse((self.output / 'scripts').exists())
 
@@ -147,6 +152,31 @@ class JournalPublishingTests(unittest.TestCase):
                 self.assertEqual((self.root / 'admin/config.yml').read_bytes(), original)
         self.build(CONTEXT='production', HEAD='main')
         self.assertEqual(yaml.safe_load(self.read('admin/config.yml'))['backend']['branch'], 'main')
+
+    def test_coding_article_book_links_and_preview_metadata(self):
+        slug = 'before-children-learn-to-code-they-learn-to-notice-patterns'
+        self.save(slug=slug, category='Child Development', published=True)
+        self.build(CONTEXT='branch-deploy', HEAD='seo-performance-preview',
+                   DEPLOY_PRIME_URL='https://preview.example.test')
+        article = self.read(f'journal/{slug}/index.html')
+        self.assertIn('href="/books/my-first-coding/"', article)
+        self.assertIn('https://www.amazon.com/dp/B0HRVWQ2Q4', article)
+        self.assertNotIn('B0HP5WT63N', article)
+        self.assertIn('content="noindex, nofollow"', article)
+        book = self.read('books/my-first-coding/index.html')
+        self.assertIn(f'href="/journal/{slug}/"', book)
+        self.assertIn('https://kite-wonder-website.netlify.app/books/my-first-coding/', book)
+        self.assertIn('application/ld+json', book)
+        self.assertNotIn('Sitemap:', self.read('robots.txt'))
+        self.assertIn('X-Robots-Tag: noindex, nofollow', self.read('_headers'))
+        play = self.read('play/index.html')
+        self.assertIn('rel="canonical" href="https://kite-wonder-website.netlify.app/play/"', play)
+        self.assertIn('content="noindex, nofollow"', play)
+        self.assertNotIn('/admin/', self.read('sitemap.xml'))
+        self.build(CONTEXT='production', HEAD='main')
+        self.assertNotIn('noindex', self.read(f'journal/{slug}/index.html'))
+        self.assertFalse((self.output / '_headers').exists())
+        self.assertIn('Sitemap: https://kite-wonder-website.netlify.app/sitemap.xml', self.read('robots.txt'))
 
     def test_preview_without_safe_branch_fails(self):
         for head in ('', 'main'):
